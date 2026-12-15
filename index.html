@@ -254,7 +254,8 @@
                     ` : ""}
                   </div>
                   <div class="sheet-actions">
-                    <button type="button" class="primary sm" data-open-sheet="${escapeHtml(sh.id)}">Открыть</button>
+                    <button type="button" class="primary sm" data-open-sheet="${escapeHtml(sh.id)}" title="Открыть (в окошке на ПК / на весь экран на телефоне)">Открыть</button>
+                    <button type="button" class="sm" data-open-full="${escapeHtml(sh.id)}" title="Открыть на весь экран">⛶</button>
                     <button type="button" class="sm" data-split-sheet="${escapeHtml(sh.id)}" title="Добавить рядом в Split View">+ Split</button>
                     ${isGM ? `<button type="button" class="sm" data-bind-sheet="${escapeHtml(sh.id)}" title="Привязать к выделенному токену на карте">📎 К токену</button>` : ""}
                   </div>
@@ -301,7 +302,7 @@
           await OBR.notification.show("Сначала добавьте хотя бы один лист в библиотеку.", "INFO");
           return;
         }
-        await openSheetsInViewer(ids, { addToExisting: false });
+        await openSheetsInViewer(ids, { addToExisting: false, mode: "fullscreen" });
       });
 
       els.ioToggleBtn.addEventListener("click", () => {
@@ -411,6 +412,7 @@
         const btn = e.target.closest("button");
         if (btn) {
           const openId = btn.getAttribute("data-open-sheet");
+          const openFullId = btn.getAttribute("data-open-full");
           const splitId = btn.getAttribute("data-split-sheet");
           const bindId = btn.getAttribute("data-bind-sheet");
           const editShId = btn.getAttribute("data-edit-sheet");
@@ -420,6 +422,10 @@
 
           if (openId) {
             await openSheetsInViewer([openId], { addToExisting: false });
+            return;
+          }
+          if (openFullId) {
+            await openSheetsInViewer([openFullId], { addToExisting: false, mode: "fullscreen" });
             return;
           }
           if (splitId) {

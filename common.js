@@ -6,6 +6,7 @@ export const PLUGIN_ID = "org.gmentor.hub";
 export const ROOM_KEY = `${PLUGIN_ID}/store`;
 export const ITEM_KEY = `${PLUGIN_ID}/binding`;
 export const VIEWER_MODAL_ID = `${PLUGIN_ID}/viewer`;
+export const VIEWER_POPOVER_ID = `${PLUGIN_ID}/viewer-dock`;
 export const PICKER_MODAL_ID = `${PLUGIN_ID}/picker`;
 export const LOCAL_STATE_KEY = "gmentor_hub_viewer_state_v1";
 export const LOCAL_CHANNEL_NAME = "gmentor_hub_sync_v1";
@@ -36,8 +37,7 @@ export async function loadStore() {
   const meta = await OBR.room.getMetadata();
   const raw = meta?.[ROOM_KEY];
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.folders)) {
-    const fresh = defaultStore();
-    return fresh;
+    return defaultStore();
   }
   return {
     version: 1,
@@ -113,24 +113,41 @@ export function resolveSheetForItem(item, store) {
   return null;
 }
 
+function defaultViewMode() {
+  try {
+    if (window.screen && window.screen.width < 820) return "fullscreen";
+  } catch {
+    // ignore
+  }
+  return "dock";
+}
+
 export function getViewerState() {
   try {
     const raw = localStorage.getItem(LOCAL_STATE_KEY);
-    if (!raw) return { sheetIds: [], columns: 2 };
+    if (!raw) {
+      return { sheetIds: [], columns: 1, viewMode: defaultViewMode(), dockWidth: 520 };
+    }
     const parsed = JSON.parse(raw);
     return {
       sheetIds: Array.isArray(parsed.sheetIds) ? parsed.sheetIds.filter(Boolean) : [],
-      columns: Number(parsed.columns) || 2,
+      columns: Math.max(1, Math.min(3, Number(parsed.columns) || 1)),
+      viewMode: parsed.viewMode === "fullscreen" || parsed.viewMode === "dock" ? parsed.viewMode : defaultViewMode(),
+      dockWidth: Number(parsed.dockWidth) || 520,
     };
   } catch {
-    return { sheetIds: [], columns: 2 };
+    return { sheetIds: [], columns: 1, viewMode: defaultViewMode(), dockWidth: 520 };
   }
 }
 
-export function setViewerState(state) {
+export function setViewerState(patch) {
+  const prev = getViewerState();
+  const merged = { ...prev, ...patch };
   const clean = {
-    sheetIds: Array.isArray(state.sheetIds) ? [...new Set(state.sheetIds)].slice(0, 3) : [],
-    columns: Math.max(1, Math.min(3, Number(state.columns) || 2)),
+    sheetIds: Array.isArray(merged.sheetIds) ? [...new Set(merged.sheetIds)].slice(0, 3) : [],
+    columns: Math.max(1, Math.min(3, Number(merged.columns) || 1)),
+    viewMode: merged.viewMode === "fullscreen" ? "fullscreen" : "dock",
+    dockWidth: Math.max(360, Math.min(960, Number(merged.dockWidth) || 520)),
   };
   try {
     localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(clean));
@@ -147,22 +164,57 @@ export function setViewerState(state) {
   return clean;
 }
 
-export async function openSheetsInViewer(sheetIds, { addToExisting = false } = {}) {
+export async function closeAllViewers() {
+  await Promise.allSettled([
+    OBR.modal.close(VIEWER_MODAL_ID),
+    OBR.popover.close(VIEWER_POPOVER_ID),
+  ]);
+}
+
+export async function openViewerSurface(mode, dockWidth = 520) {
+  if (mode === "fullscreen") {
+    await OBR.popover.close(VIEWER_POPOVER_ID).catch(() => {});
+    await OBR.modal.open({
+      id: VIEWER_MODAL_ID,
+      url: relPath("viewer.html?mode=fullscreen"),
+      fullScreen: true,
+    });
+  } else {
+    await OBR.modal.close(VIEWER_MODAL_ID).catch(() => {});
+    await OBR.popover.open({
+      id: VIEWER_POPOVER_ID,
+      url: relPath("viewer.html?mode=dock"),
+      width: dockWidth,
+      height: 820,
+      anchorOrigin: { horizontal: "RIGHT", vertical: "TOP" },
+      transformOrigin: { horizontal: "RIGHT", vertical: "TOP" },
+      disableClickAway: true,
+      marginThreshold: 12,
+    });
+  }
+}
+
+export async function openSheetsInViewer(sheetIds, { addToExisting = false, mode = null } = {}) {
   const ids = (Array.isArray(sheetIds) ? sheetIds : [sheetIds]).filter(Boolean);
   if (!ids.length) return;
 
   const current = getViewerState();
   let nextIds = addToExisting ? [...current.sheetIds, ...ids] : ids;
   nextIds = [...new Set(nextIds)].slice(0, 3);
-  const nextCols = nextIds.length >= 3 ? 3 : nextIds.length === 2 ? 2 : 1;
 
-  setViewerState({ sheetIds: nextIds, columns: nextCols });
+  // If user opens 2+ sheets at once (Split View), default to fullscreen unless dock was explicitly requested
+  const targetMode = mode || (nextIds.length >= 2 ? "fullscreen" : current.viewMode);
+  const nextCols = targetMode === "dock"
+    ? 1
+    : (nextIds.length >= 3 ? 3 : nextIds.length === 2 ? 2 : 1);
 
-  await OBR.modal.open({
-    id: VIEWER_MODAL_ID,
-    url: relPath("viewer.html"),
-    fullScreen: true,
+  const saved = setViewerState({
+    sheetIds: nextIds,
+    columns: nextCols,
+    viewMode: targetMode,
   });
+
+  await openViewerSurface(targetMode, saved.dockWidth);
 }
 
 export async function openPickerForItems(itemIds) {

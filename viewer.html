@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GMentor Hub — Split View</title>
+  <title>GMentor Hub — Просмотр</title>
   <link rel="stylesheet" href="styles.css" />
   <style>
     body {
@@ -19,26 +19,26 @@
     .viewer-bar {
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 6px 10px;
+      gap: 6px;
+      padding: 6px 8px;
       background: var(--bg-elev);
       border-bottom: 1px solid var(--border);
       flex-shrink: 0;
-      min-height: 42px;
+      min-height: 40px;
       flex-wrap: wrap;
     }
     .viewer-tabs {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       flex: 1;
-      min-width: 180px;
+      min-width: 120px;
       overflow-x: auto;
     }
     .pane-pill {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       padding: 4px 8px;
       border-radius: 7px;
       background: var(--bg-card);
@@ -64,13 +64,13 @@
     .viewer-controls {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       flex-shrink: 0;
     }
     .add-select {
       width: auto !important;
-      max-width: 210px;
-      padding: 4px 8px !important;
+      max-width: 165px;
+      padding: 4px 7px !important;
       font-size: 12px;
     }
     .layout-btns {
@@ -82,7 +82,7 @@
     .layout-btns button {
       border: none;
       border-radius: 0;
-      padding: 4px 8px;
+      padding: 4px 7px;
       font-size: 12px;
       background: var(--bg-card);
     }
@@ -117,7 +117,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 6px;
-      padding: 5px 8px;
+      padding: 4px 8px;
       background: #232734;
       border-bottom: 1px solid var(--border);
       flex-shrink: 0;
@@ -158,21 +158,22 @@
 <body>
   <div class="viewer-shell">
     <div class="viewer-bar">
-      <div class="brand" style="font-size:13px;">GMentor Hub</div>
       <div id="viewer-tabs" class="viewer-tabs"></div>
 
       <div class="viewer-controls">
-        <select id="add-sheet-select" class="add-select" title="Добавить лист в Split View">
-          <option value="">+ Добавить лист…</option>
+        <select id="add-sheet-select" class="add-select" title="Добавить лист">
+          <option value="">+ Лист…</option>
         </select>
 
-        <div class="layout-btns" title="Режим сетки">
+        <div id="layout-btns" class="layout-btns" title="Колонки рядом">
           <button type="button" data-cols="1">1</button>
           <button type="button" data-cols="2">2</button>
           <button type="button" data-cols="3">3</button>
         </div>
 
-        <button id="btn-close-modal" class="danger sm">✕ Закрыть</button>
+        <button id="btn-width-cycle" type="button" class="sm hidden" title="Изменить ширину окна (440 / 520 / 720 px)">↔</button>
+        <button id="btn-toggle-mode" type="button" class="sm" title="Переключить: окошко сбоку / на весь экран">⛶</button>
+        <button id="btn-close-viewer" type="button" class="danger sm" title="Закрыть">✕</button>
       </div>
     </div>
 
@@ -183,14 +184,20 @@
     import {
       OBR,
       VIEWER_MODAL_ID,
+      VIEWER_POPOVER_ID,
       LOCAL_CHANNEL_NAME,
       loadStore,
       canUserSeeSheet,
       getSheetById,
       getViewerState,
       setViewerState,
+      openViewerSurface,
       escapeHtml,
     } from "./common.js";
+
+    const params = new URLSearchParams(window.location.search);
+    const currentMode = params.get("mode") === "dock" ? "dock" : "fullscreen";
+    const WIDTH_PRESETS = [440, 520, 720];
 
     let store = null;
     let isGM = false;
@@ -201,9 +208,27 @@
       tabs: document.getElementById("viewer-tabs"),
       addSelect: document.getElementById("add-sheet-select"),
       grid: document.getElementById("panes-grid"),
-      closeBtn: document.getElementById("btn-close-modal"),
-      layoutBtns: Array.from(document.querySelectorAll(".layout-btns button")),
+      layoutWrap: document.getElementById("layout-btns"),
+      layoutBtns: Array.from(document.querySelectorAll("#layout-btns button")),
+      widthBtn: document.getElementById("btn-width-cycle"),
+      toggleModeBtn: document.getElementById("btn-toggle-mode"),
+      closeBtn: document.getElementById("btn-close-viewer"),
     };
+
+    function configureModeButtons() {
+      if (currentMode === "dock") {
+        els.toggleModeBtn.textContent = "⛶ Экран";
+        els.toggleModeBtn.title = "Развернуть на весь экран";
+        els.widthBtn.classList.remove("hidden");
+        els.widthBtn.textContent = `↔ ${state.dockWidth}`;
+        els.layoutWrap.classList.add("hidden");
+      } else {
+        els.toggleModeBtn.textContent = "◧ Окошко";
+        els.toggleModeBtn.title = "Свернуть в боковое окошко поверх карты";
+        els.widthBtn.classList.add("hidden");
+        els.layoutWrap.classList.remove("hidden");
+      }
+    }
 
     function visibleSheets() {
       return (store?.sheets || []).filter((s) => canUserSeeSheet(s, store, isGM));
@@ -211,7 +236,7 @@
 
     function renderAddSelect() {
       const allowed = visibleSheets();
-      let html = `<option value="">+ Добавить лист…</option>`;
+      let html = `<option value="">+ Лист…</option>`;
       for (const folder of store.folders) {
         if (folder.gmOnly && !isGM) continue;
         const list = allowed.filter((s) => s.folderId === folder.id);
@@ -226,25 +251,27 @@
     }
 
     function renderAll() {
-      // Filter open sheetIds against current permissions & existing sheets
       const validIds = state.sheetIds.filter((id) => {
         const sh = getSheetById(store, id);
         return sh && canUserSeeSheet(sh, store, isGM);
       });
       if (validIds.length !== state.sheetIds.length) {
-        state = setViewerState({ sheetIds: validIds, columns: state.columns });
+        state = setViewerState({ sheetIds: validIds });
       }
       if (!activeSingleId || !validIds.includes(activeSingleId)) {
         activeSingleId = validIds[0] || null;
       }
 
-      const effectiveCols = validIds.length <= 1 ? 1 : Math.min(state.columns, validIds.length);
+      const effectiveCols = currentMode === "dock"
+        ? 1
+        : (validIds.length <= 1 ? 1 : Math.min(state.columns, validIds.length));
+
       els.layoutBtns.forEach((btn) => {
         const c = Number(btn.getAttribute("data-cols"));
         btn.classList.toggle("active", c === state.columns);
       });
+      configureModeButtons();
 
-      // Tabs bar
       els.tabs.innerHTML = validIds.map((id) => {
         const sh = getSheetById(store, id);
         const isActive = effectiveCols === 1 ? id === activeSingleId : true;
@@ -263,9 +290,7 @@
             removePane(closeId);
             return;
           }
-          const tabId = pill.getAttribute("data-tab-id");
-          activeSingleId = tabId;
-          if (state.columns === 1) renderPanes(validIds, 1);
+          activeSingleId = pill.getAttribute("data-tab-id");
           renderAll();
         });
       });
@@ -280,7 +305,7 @@
         els.grid.innerHTML = `
           <div class="empty-viewer">
             <div style="font-size:15px;font-weight:700;color:var(--text);">Нет открытых листов</div>
-            <div>Выберите лист в списке «+ Добавить лист…» сверху или откройте его из GMentor Hub.</div>
+            <div>Выберите лист в списке «+ Лист…» сверху или откройте его из GMentor Hub.</div>
           </div>
         `;
         return;
@@ -288,7 +313,6 @@
 
       const idsToShow = effectiveCols === 1 ? [activeSingleId || validIds[0]] : validIds.slice(0, effectiveCols);
 
-      // Preserve existing iframes when possible so GMentor doesn't reload unnecessarily
       const existingById = new Map();
       els.grid.querySelectorAll(".pane-card[data-pane-id]").forEach((card) => {
         existingById.set(card.getAttribute("data-pane-id"), card);
@@ -309,7 +333,7 @@
               <div class="pane-tools">
                 <button type="button" class="ghost sm btn-reload" title="Обновить лист">↻</button>
                 <a href="${escapeHtml(sh.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">
-                  <button type="button" class="ghost sm" title="Открыть в новой вкладке браузера">↗</button>
+                  <button type="button" class="ghost sm" title="Открыть в новой вкладке">↗</button>
                 </a>
                 <button type="button" class="ghost sm btn-close-pane" title="Закрыть панель">✕</button>
               </div>
@@ -351,12 +375,35 @@
       renderAddSelect();
       renderAll();
 
-      els.closeBtn.addEventListener("click", () => OBR.modal.close(VIEWER_MODAL_ID));
+      els.closeBtn.addEventListener("click", () => {
+        if (currentMode === "dock") {
+          OBR.popover.close(VIEWER_POPOVER_ID);
+        } else {
+          OBR.modal.close(VIEWER_MODAL_ID);
+        }
+      });
+
+      els.toggleModeBtn.addEventListener("click", async () => {
+        const nextMode = currentMode === "dock" ? "fullscreen" : "dock";
+        const nextCols = nextMode === "dock"
+          ? 1
+          : (state.sheetIds.length >= 3 ? 3 : state.sheetIds.length === 2 ? 2 : 1);
+        state = setViewerState({ viewMode: nextMode, columns: nextCols });
+        await openViewerSurface(nextMode, state.dockWidth);
+      });
+
+      els.widthBtn.addEventListener("click", async () => {
+        const curIdx = WIDTH_PRESETS.indexOf(state.dockWidth);
+        const nextWidth = WIDTH_PRESETS[(curIdx + 1) % WIDTH_PRESETS.length];
+        state = setViewerState({ dockWidth: nextWidth });
+        configureModeButtons();
+        await OBR.popover.setWidth(VIEWER_POPOVER_ID, nextWidth);
+      });
 
       els.layoutBtns.forEach((btn) => {
         btn.addEventListener("click", () => {
           const cols = Number(btn.getAttribute("data-cols")) || 1;
-          state = setViewerState({ sheetIds: state.sheetIds, columns: cols });
+          state = setViewerState({ columns: cols });
           renderAll();
         });
       });
@@ -366,7 +413,9 @@
         els.addSelect.value = "";
         if (!picked) return;
         const nextIds = [...new Set([...state.sheetIds, picked])].slice(0, 3);
-        const nextCols = nextIds.length >= 3 ? 3 : nextIds.length === 2 ? 2 : 1;
+        const nextCols = currentMode === "dock"
+          ? 1
+          : (nextIds.length >= 3 ? 3 : nextIds.length === 2 ? 2 : 1);
         state = setViewerState({ sheetIds: nextIds, columns: nextCols });
         activeSingleId = picked;
         renderAll();
