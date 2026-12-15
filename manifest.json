@@ -1,15 +1,15 @@
 {
   "name": "GMentor Hub",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "manifest_version": 1,
   "author": "GMentor Community",
-  "description": "Листы GMentor",
-  "icon": "icon.svg",
-  "background_url": "background.html",
+  "description": "Папки с листами GMentor, Split View (до 3 листов рядом) и привязка к токенам.",
+  "icon": "/gmentor-hub/icon.svg",
+  "background_url": "/gmentor-hub/background.html",
   "action": {
     "title": "GMentor Hub",
-    "icon": "icon.svg",
-    "popover": "index.html",
+    "icon": "/gmentor-hub/icon.svg",
+    "popover": "/gmentor-hub/index.html",
     "height": 640,
     "width": 420
   }
