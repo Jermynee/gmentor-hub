@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "manifest_version": 1,
   "author": "GMentor Community",
-  "description": "Библиотека листов GMentor по папкам, Split View (2–3 листа рядом) и привязка листов к токенам с сохранением при копировании и на новых сценах.",
+  "description": "Папки с листами GMentor, Split View (до 3 листов рядом) и привязка к токенам между сценами.",
   "icon": "icon.svg",
   "background_url": "background.html",
   "action": {
