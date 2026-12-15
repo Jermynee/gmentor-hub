@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GMentor Hub</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <div class="topbar">
+      <div class="brand">
+        <span>GMentor Hub</span>
+        <span id="role-badge" class="badge">…</span>
+      </div>
+      <div style="display:flex;gap:5px;align-items:center;">
+        <button id="btn-open-split" class="primary sm" title="Открыть окно Split View">◫ Split View</button>
+        <button id="btn-io-toggle" class="ghost sm hidden" title="Экспорт / импорт библиотеки JSON">⚙</button>
+      </div>
+    </div>
+
+    <div class="search-row">
+      <input id="search-input" type="search" placeholder="Поиск листа или папки..." />
+    </div>
+
+    <div class="scroll-body">
+      <!-- Import / Export panel (GM only) -->
+      <div id="io-panel" class="form-panel hidden">
+        <div style="font-weight:700;">Резервная копия библиотеки (JSON)</div>
+        <div style="font-size:11px;color:var(--muted);">
+          Сохраняет папки, ссылки на листы и авто-привязки по картинкам токенов для переноса в другую комнату.
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button type="button" id="btn-export-json" class="sm" style="flex:1;">⬇ Скачать JSON</button>
+          <button type="button" id="btn-import-json" class="sm" style="flex:1;">⬆ Импорт JSON</button>
+          <input id="file-import" type="file" accept="application/json,.json" class="hidden" />
+        </div>
+      </div>
+
+      <!-- Add / Edit Sheet form -->
+      <form id="sheet-form" class="form-panel hidden">
+        <div id="sheet-form-title" style="font-weight:700;">Новый лист GMentor</div>
+        <input id="sf-id" type="hidden" />
+        <label>
+          Название листа
+          <input id="sf-name" type="text" placeholder="Например: Алиса, Капитан стражи, Дрон" required />
+        </label>
+        <label>
+          Ссылка на лист (gmentor.ru)
+          <input id="sf-url" type="url" placeholder="https://gmentor.ru/..." required />
+        </label>
+        <label>
+          Папка
+          <select id="sf-folder"></select>
+        </label>
+        <label>
+          Короткая заметка (необязательно)
+          <input id="sf-note" type="text" placeholder="Например: Игрок · Боец ближнего боя" />
+        </label>
+        <div class="row-actions">
+          <button type="button" id="sf-cancel" class="sm">Отмена</button>
+          <button type="submit" class="primary sm">Сохранить</button>
+        </div>
+      </form>
+
+      <!-- Add / Edit Folder form -->
+      <form id="folder-form" class="form-panel hidden">
+        <div id="folder-form-title" style="font-weight:700;">Новая папка</div>
+        <input id="ff-id" type="hidden" />
+        <label>
+          Название папки
+          <input id="ff-name" type="text" placeholder="Например: Партия, Боссы, Локация 2" required />
+        </label>
+        <label class="check-line">
+          <input id="ff-gmonly" type="checkbox" />
+          <span>Скрыть от игроков (только для мастера)</span>
+        </label>
+        <div class="row-actions">
+          <button type="button" id="ff-cancel" class="sm">Отмена</button>
+          <button type="submit" class="primary sm">Сохранить</button>
+        </div>
+      </form>
+
+      <div id="folders-container"></div>
+    </div>
+
+    <div id="gm-footer" class="footer-bar hidden">
+      <button id="btn-add-sheet" class="primary">+ Лист</button>
+      <button id="btn-add-folder">+ Папка</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import {
+      OBR,
+      ITEM_KEY,
+      uid,
+      loadStore,
+      saveStore,
+      normalizeUrl,
+      isValidHttpUrl,
+      canUserSeeSheet,
+      getViewerState,
+      openSheetsInViewer,
+      escapeHtml,
+    } from "./common.js";
+
+    let store = null;
+    let isGM = false;
+
+    const els = {
+      roleBadge: document.getElementById("role-badge"),
+      openSplitBtn: document.getElementById("btn-open-split"),
+      ioToggleBtn: document.getElementById("btn-io-toggle"),
+      ioPanel: document.getElementById("io-panel"),
+      exportBtn: document.getElementById("btn-export-json"),
+      importBtn: document.getElementById("btn-import-json"),
+      fileImport: document.getElementById("file-import"),
+      search: document.getElementById("search-input"),
+      container: document.getElementById("folders-container"),
+      gmFooter: document.getElementById("gm-footer"),
+      addSheetBtn: document.getElementById("btn-add-sheet"),
+      addFolderBtn: document.getElementById("btn-add-folder"),
+      sheetForm: document.getElementById("sheet-form"),
+      sfTitle: document.getElementById("sheet-form-title"),
+      sfId: document.getElementById("sf-id"),
+      sfName: document.getElementById("sf-name"),
+      sfUrl: document.getElementById("sf-url"),
+      sfFolder: document.getElementById("sf-folder"),
+      sfNote: document.getElementById("sf-note"),
+      sfCancel: document.getElementById("sf-cancel"),
+      folderForm: document.getElementById("folder-form"),
+      ffTitle: document.getElementById("folder-form-title"),
+      ffId: document.getElementById("ff-id"),
+      ffName: document.getElementById("ff-name"),
+      ffGmOnly: document.getElementById("ff-gmonly"),
+      ffCancel: document.getElementById("ff-cancel"),
+    };
+
+    function populateFolderSelect(selectedId = "") {
+      els.sfFolder.innerHTML = (store.folders || [])
+        .map((f) => `<option value="${escapeHtml(f.id)}" ${f.id === selectedId ? "selected" : ""}>${escapeHtml(f.name)}${f.gmOnly ? " (Мастер)" : ""}</option>`)
+        .join("");
+    }
+
+    function openSheetForm(sheet = null) {
+      els.folderForm.classList.add("hidden");
+      els.ioPanel.classList.add("hidden");
+      els.sheetForm.classList.remove("hidden");
+      els.sfTitle.textContent = sheet ? "Редактировать лист" : "Новый лист GMentor";
+      els.sfId.value = sheet ? sheet.id : "";
+      els.sfName.value = sheet ? sheet.name : "";
+      els.sfUrl.value = sheet ? sheet.url : "";
+      els.sfNote.value = sheet ? (sheet.note || "") : "";
+      populateFolderSelect(sheet ? sheet.folderId : store.folders[0]?.id || "");
+      els.sfName.focus();
+    }
+
+    function openFolderForm(folder = null) {
+      els.sheetForm.classList.add("hidden");
+      els.ioPanel.classList.add("hidden");
+      els.folderForm.classList.remove("hidden");
+      els.ffTitle.textContent = folder ? "Редактировать папку" : "Новая папка";
+      els.ffId.value = folder ? folder.id : "";
+      els.ffName.value = folder ? folder.name : "";
+      els.ffGmOnly.checked = Boolean(folder?.gmOnly);
+      els.ffName.focus();
+    }
+
+    async function bindSheetToSelectedTokens(sheetId) {
+      const sel = await OBR.player.getSelection();
+      if (!sel || !sel.length) {
+        await OBR.notification.show("Сначала выделите один или несколько токенов на карте.", "WARNING");
+        return;
+      }
+      const items = await OBR.scene.items.getItems(sel);
+      await OBR.scene.items.updateItems(sel, (draftItems) => {
+        for (const it of draftItems) {
+          it.metadata[ITEM_KEY] = { sheetId };
+        }
+      });
+      let artSaved = false;
+      for (const it of items) {
+        if (it.image?.url) {
+          store.imageDefaults[it.image.url] = sheetId;
+          artSaved = true;
+        }
+      }
+      if (artSaved) {
+        await saveStore(store);
+      }
+      const sh = store.sheets.find((s) => s.id === sheetId);
+      await OBR.notification.show(
+        `Лист «${sh?.name || "GMentor"}» привязан к выбранным токенам (${items.length}) и запомнен для их арта.`,
+        "SUCCESS"
+      );
+    }
+
+    function render() {
+      const q = (els.search.value || "").trim().toLowerCase();
+      const visibleFolders = (store.folders || []).filter((f) => isGM || !f.gmOnly);
+
+      if (!visibleFolders.length) {
+        els.container.innerHTML = `<div class="empty-state">Нет доступных папок.</div>`;
+        return;
+      }
+
+      let html = "";
+      for (const folder of visibleFolders) {
+        const sheets = (store.sheets || []).filter((s) => {
+          if (s.folderId !== folder.id) return false;
+          if (!canUserSeeSheet(s, store, isGM)) return false;
+          if (!q) return true;
+          return (
+            s.name.toLowerCase().includes(q) ||
+            (s.note || "").toLowerCase().includes(q) ||
+            folder.name.toLowerCase().includes(q)
+          );
+        });
+
+        if (q && !sheets.length && !folder.name.toLowerCase().includes(q)) continue;
+        const isCollapsed = !q && Boolean(folder.collapsed);
+
+        html += `
+          <div class="folder-box" data-folder-id="${escapeHtml(folder.id)}">
+            <div class="folder-head" data-toggle-folder="${escapeHtml(folder.id)}">
+              <div class="folder-title">
+                <span>${isCollapsed ? "▸" : "▾"}</span>
+                <span>📁</span>
+                <span class="folder-name">${escapeHtml(folder.name)}</span>
+                ${folder.gmOnly ? `<span class="badge gm">Мастер</span>` : ""}
+              </div>
+              <div style="display:flex;align-items:center;gap:4px;">
+                <span class="folder-count">${sheets.length}</span>
+                ${isGM ? `
+                  <button type="button" class="ghost sm" data-edit-folder="${escapeHtml(folder.id)}" title="Редактировать папку">✎</button>
+                  <button type="button" class="ghost sm" data-del-folder="${escapeHtml(folder.id)}" title="Удалить папку">🗑</button>
+                ` : ""}
+              </div>
+            </div>
+            <div class="folder-items ${isCollapsed ? "hidden" : ""}">
+              ${sheets.length ? sheets.map((sh) => `
+                <div class="sheet-row">
+                  <div class="sheet-top">
+                    <div style="min-width:0;">
+                      <div class="sheet-name">${escapeHtml(sh.name)}</div>
+                      ${sh.note ? `<div class="sheet-note">${escapeHtml(sh.note)}</div>` : ""}
+                    </div>
+                    ${isGM ? `
+                      <div style="display:flex;gap:2px;flex-shrink:0;">
+                        <button type="button" class="ghost sm" data-edit-sheet="${escapeHtml(sh.id)}" title="Редактировать">✎</button>
+                        <button type="button" class="ghost sm" data-del-sheet="${escapeHtml(sh.id)}" title="Удалить">🗑</button>
+                      </div>
+                    ` : ""}
+                  </div>
+                  <div class="sheet-actions">
+                    <button type="button" class="primary sm" data-open-sheet="${escapeHtml(sh.id)}">Открыть</button>
+                    <button type="button" class="sm" data-split-sheet="${escapeHtml(sh.id)}" title="Добавить рядом в Split View">+ Split</button>
+                    ${isGM ? `<button type="button" class="sm" data-bind-sheet="${escapeHtml(sh.id)}" title="Привязать к выделенному токену на карте">📎 К токену</button>` : ""}
+                  </div>
+                </div>
+              `).join("") : `<div class="empty-state" style="padding:10px;">Папка пуста</div>`}
+            </div>
+          </div>
+        `;
+      }
+
+      els.container.innerHTML = html || `<div class="empty-state">Ничего не найдено.</div>`;
+    }
+
+    OBR.onReady(async () => {
+      const [loaded, role] = await Promise.all([
+        loadStore(),
+        OBR.player.getRole(),
+      ]);
+      store = loaded;
+      isGM = role === "GM";
+
+      els.roleBadge.textContent = isGM ? "Мастер" : "Игрок";
+      els.roleBadge.classList.toggle("gm", isGM);
+
+      if (isGM) {
+        els.gmFooter.classList.remove("hidden");
+        els.ioToggleBtn.classList.remove("hidden");
+        // Ensure initial default folders are persisted in room metadata once
+        const meta = await OBR.room.getMetadata();
+        if (!meta?.["org.gmentor.hub/store"]) {
+          await saveStore(store);
+        }
+      }
+
+      render();
+
+      els.search.addEventListener("input", render);
+
+      els.openSplitBtn.addEventListener("click", async () => {
+        const st = getViewerState();
+        const visible = store.sheets.filter((s) => canUserSeeSheet(s, store, isGM));
+        const ids = st.sheetIds.length ? st.sheetIds : visible.slice(0, 2).map((s) => s.id);
+        if (!ids.length) {
+          await OBR.notification.show("Сначала добавьте хотя бы один лист в библиотеку.", "INFO");
+          return;
+        }
+        await openSheetsInViewer(ids, { addToExisting: false });
+      });
+
+      els.ioToggleBtn.addEventListener("click", () => {
+        els.sheetForm.classList.add("hidden");
+        els.folderForm.classList.add("hidden");
+        els.ioPanel.classList.toggle("hidden");
+      });
+
+      els.exportBtn.addEventListener("click", () => {
+        const blob = new Blob([JSON.stringify(store, null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "gmentor-hub-library.json";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      });
+
+      els.importBtn.addEventListener("click", () => els.fileImport.click());
+      els.fileImport.addEventListener("change", async () => {
+        const file = els.fileImport.files?.[0];
+        els.fileImport.value = "";
+        if (!file) return;
+        try {
+          const parsed = JSON.parse(await file.text());
+          if (!Array.isArray(parsed.folders) || !Array.isArray(parsed.sheets)) {
+            throw new Error("bad format");
+          }
+          store = {
+            version: 1,
+            folders: parsed.folders,
+            sheets: parsed.sheets,
+            imageDefaults: parsed.imageDefaults || {},
+          };
+          await saveStore(store);
+          render();
+          await OBR.notification.show(`Импортировано папок: ${store.folders.length}, листов: ${store.sheets.length}.`, "SUCCESS");
+        } catch {
+          await OBR.notification.show("Не удалось прочитать JSON-файл библиотеки.", "ERROR");
+        }
+      });
+
+      els.addSheetBtn.addEventListener("click", () => {
+        if (!store.folders.length) {
+          openFolderForm();
+          return;
+        }
+        openSheetForm();
+      });
+
+      els.addFolderBtn.addEventListener("click", () => openFolderForm());
+      els.sfCancel.addEventListener("click", () => els.sheetForm.classList.add("hidden"));
+      els.ffCancel.addEventListener("click", () => els.folderForm.classList.add("hidden"));
+
+      els.sheetForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const id = els.sfId.value;
+        const name = els.sfName.value.trim();
+        const url = normalizeUrl(els.sfUrl.value);
+        const folderId = els.sfFolder.value || store.folders[0]?.id;
+        const note = els.sfNote.value.trim();
+
+        if (!name || !isValidHttpUrl(url)) {
+          await OBR.notification.show("Укажите название и корректную ссылку (https://...).", "WARNING");
+          return;
+        }
+
+        if (id) {
+          const existing = store.sheets.find((s) => s.id === id);
+          if (existing) {
+            existing.name = name;
+            existing.url = url;
+            existing.folderId = folderId;
+            existing.note = note;
+          }
+        } else {
+          store.sheets.push({ id: uid("sh"), name, url, folderId, note });
+        }
+
+        await saveStore(store);
+        els.sheetForm.classList.add("hidden");
+        render();
+      });
+
+      els.folderForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const id = els.ffId.value;
+        const name = els.ffName.value.trim();
+        const gmOnly = els.ffGmOnly.checked;
+        if (!name) return;
+
+        if (id) {
+          const existing = store.folders.find((f) => f.id === id);
+          if (existing) {
+            existing.name = name;
+            existing.gmOnly = gmOnly;
+          }
+        } else {
+          store.folders.push({ id: uid("fld"), name, gmOnly, collapsed: false });
+        }
+
+        await saveStore(store);
+        els.folderForm.classList.add("hidden");
+        render();
+      });
+
+      els.container.addEventListener("click", async (e) => {
+        const btn = e.target.closest("button");
+        if (btn) {
+          const openId = btn.getAttribute("data-open-sheet");
+          const splitId = btn.getAttribute("data-split-sheet");
+          const bindId = btn.getAttribute("data-bind-sheet");
+          const editShId = btn.getAttribute("data-edit-sheet");
+          const delShId = btn.getAttribute("data-del-sheet");
+          const editFldId = btn.getAttribute("data-edit-folder");
+          const delFldId = btn.getAttribute("data-del-folder");
+
+          if (openId) {
+            await openSheetsInViewer([openId], { addToExisting: false });
+            return;
+          }
+          if (splitId) {
+            await openSheetsInViewer([splitId], { addToExisting: true });
+            return;
+          }
+          if (bindId) {
+            await bindSheetToSelectedTokens(bindId);
+            return;
+          }
+          if (editShId) {
+            const sh = store.sheets.find((s) => s.id === editShId);
+            if (sh) openSheetForm(sh);
+            return;
+          }
+          if (delShId) {
+            const sh = store.sheets.find((s) => s.id === delShId);
+            if (sh && confirm(`Удалить лист «${sh.name}» из библиотеки?`)) {
+              store.sheets = store.sheets.filter((s) => s.id !== delShId);
+              for (const k of Object.keys(store.imageDefaults || {})) {
+                if (store.imageDefaults[k] === delShId) delete store.imageDefaults[k];
+              }
+              await saveStore(store);
+              render();
+            }
+            return;
+          }
+          if (editFldId) {
+            const f = store.folders.find((x) => x.id === editFldId);
+            if (f) openFolderForm(f);
+            return;
+          }
+          if (delFldId) {
+            const f = store.folders.find((x) => x.id === delFldId);
+            if (!f) return;
+            const count = store.sheets.filter((s) => s.folderId === delFldId).length;
+            const msg = count
+              ? `Удалить папку «${f.name}» вместе с ${count} листами?`
+              : `Удалить пустую папку «${f.name}»?`;
+            if (confirm(msg)) {
+              const removedIds = new Set(store.sheets.filter((s) => s.folderId === delFldId).map((s) => s.id));
+              store.folders = store.folders.filter((x) => x.id !== delFldId);
+              store.sheets = store.sheets.filter((s) => s.folderId !== delFldId);
+              for (const k of Object.keys(store.imageDefaults || {})) {
+                if (removedIds.has(store.imageDefaults[k])) delete store.imageDefaults[k];
+              }
+              await saveStore(store);
+              render();
+            }
+            return;
+          }
+          return;
+        }
+
+        const head = e.target.closest("[data-toggle-folder]");
+        if (head) {
+          const fid = head.getAttribute("data-toggle-folder");
+          const f = store.folders.find((x) => x.id === fid);
+          if (f) {
+            f.collapsed = !f.collapsed;
+            render();
+            if (isGM) await saveStore(store);
+          }
+        }
+      });
+
+      OBR.room.onMetadataChange(async () => {
+        store = await loadStore();
+        render();
+      });
+    });
+  </script>
+</body>
+</html>

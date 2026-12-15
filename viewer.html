@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GMentor Hub — Split View</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    body {
+      overflow: hidden;
+    }
+    .viewer-shell {
+      display: flex;
+      flex-direction: column;
+      width: 100vw;
+      height: 100vh;
+      background: #14161c;
+    }
+    .viewer-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      min-height: 42px;
+      flex-wrap: wrap;
+    }
+    .viewer-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+      min-width: 180px;
+      overflow-x: auto;
+    }
+    .pane-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      border-radius: 7px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .pane-pill.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .pane-pill-x {
+      opacity: 0.7;
+      font-size: 12px;
+      padding: 0 2px;
+    }
+    .pane-pill-x:hover {
+      opacity: 1;
+      color: #fca5a5;
+    }
+    .viewer-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .add-select {
+      width: auto !important;
+      max-width: 210px;
+      padding: 4px 8px !important;
+      font-size: 12px;
+    }
+    .layout-btns {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      overflow: hidden;
+    }
+    .layout-btns button {
+      border: none;
+      border-radius: 0;
+      padding: 4px 8px;
+      font-size: 12px;
+      background: var(--bg-card);
+    }
+    .layout-btns button.active {
+      background: var(--accent);
+      color: #fff;
+    }
+    .panes-grid {
+      flex: 1;
+      display: grid;
+      gap: 4px;
+      padding: 4px;
+      background: #0f1116;
+      min-height: 0;
+    }
+    .panes-grid.cols-1 { grid-template-columns: 1fr; }
+    .panes-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .panes-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+    .pane-card {
+      display: flex;
+      flex-direction: column;
+      background: #1b1e26;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      min-width: 0;
+      min-height: 0;
+    }
+    .pane-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 5px 8px;
+      background: #232734;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .pane-title {
+      font-weight: 600;
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pane-tools {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .pane-frame {
+      flex: 1;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: #fff;
+    }
+    .empty-viewer {
+      grid-column: 1 / -1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      gap: 10px;
+      text-align: center;
+      padding: 24px;
+    }
+  </style>
+</head>
+<body>
+  <div class="viewer-shell">
+    <div class="viewer-bar">
+      <div class="brand" style="font-size:13px;">GMentor Hub</div>
+      <div id="viewer-tabs" class="viewer-tabs"></div>
+
+      <div class="viewer-controls">
+        <select id="add-sheet-select" class="add-select" title="Добавить лист в Split View">
+          <option value="">+ Добавить лист…</option>
+        </select>
+
+        <div class="layout-btns" title="Режим сетки">
+          <button type="button" data-cols="1">1</button>
+          <button type="button" data-cols="2">2</button>
+          <button type="button" data-cols="3">3</button>
+        </div>
+
+        <button id="btn-close-modal" class="danger sm">✕ Закрыть</button>
+      </div>
+    </div>
+
+    <div id="panes-grid" class="panes-grid cols-1"></div>
+  </div>
+
+  <script type="module">
+    import {
+      OBR,
+      VIEWER_MODAL_ID,
+      LOCAL_CHANNEL_NAME,
+      loadStore,
+      canUserSeeSheet,
+      getSheetById,
+      getViewerState,
+      setViewerState,
+      escapeHtml,
+    } from "./common.js";
+
+    let store = null;
+    let isGM = false;
+    let state = getViewerState();
+    let activeSingleId = null;
+
+    const els = {
+      tabs: document.getElementById("viewer-tabs"),
+      addSelect: document.getElementById("add-sheet-select"),
+      grid: document.getElementById("panes-grid"),
+      closeBtn: document.getElementById("btn-close-modal"),
+      layoutBtns: Array.from(document.querySelectorAll(".layout-btns button")),
+    };
+
+    function visibleSheets() {
+      return (store?.sheets || []).filter((s) => canUserSeeSheet(s, store, isGM));
+    }
+
+    function renderAddSelect() {
+      const allowed = visibleSheets();
+      let html = `<option value="">+ Добавить лист…</option>`;
+      for (const folder of store.folders) {
+        if (folder.gmOnly && !isGM) continue;
+        const list = allowed.filter((s) => s.folderId === folder.id);
+        if (!list.length) continue;
+        html += `<optgroup label="${escapeHtml(folder.name)}">`;
+        for (const sh of list) {
+          html += `<option value="${escapeHtml(sh.id)}">${escapeHtml(sh.name)}</option>`;
+        }
+        html += `</optgroup>`;
+      }
+      els.addSelect.innerHTML = html;
+    }
+
+    function renderAll() {
+      // Filter open sheetIds against current permissions & existing sheets
+      const validIds = state.sheetIds.filter((id) => {
+        const sh = getSheetById(store, id);
+        return sh && canUserSeeSheet(sh, store, isGM);
+      });
+      if (validIds.length !== state.sheetIds.length) {
+        state = setViewerState({ sheetIds: validIds, columns: state.columns });
+      }
+      if (!activeSingleId || !validIds.includes(activeSingleId)) {
+        activeSingleId = validIds[0] || null;
+      }
+
+      const effectiveCols = validIds.length <= 1 ? 1 : Math.min(state.columns, validIds.length);
+      els.layoutBtns.forEach((btn) => {
+        const c = Number(btn.getAttribute("data-cols"));
+        btn.classList.toggle("active", c === state.columns);
+      });
+
+      // Tabs bar
+      els.tabs.innerHTML = validIds.map((id) => {
+        const sh = getSheetById(store, id);
+        const isActive = effectiveCols === 1 ? id === activeSingleId : true;
+        return `
+          <div class="pane-pill ${isActive ? "active" : ""}" data-tab-id="${escapeHtml(id)}">
+            <span>${escapeHtml(sh.name)}</span>
+            <span class="pane-pill-x" data-close-id="${escapeHtml(id)}" title="Закрыть лист">✕</span>
+          </div>
+        `;
+      }).join("");
+
+      els.tabs.querySelectorAll(".pane-pill").forEach((pill) => {
+        pill.addEventListener("click", (e) => {
+          const closeId = e.target.getAttribute("data-close-id");
+          if (closeId) {
+            removePane(closeId);
+            return;
+          }
+          const tabId = pill.getAttribute("data-tab-id");
+          activeSingleId = tabId;
+          if (state.columns === 1) renderPanes(validIds, 1);
+          renderAll();
+        });
+      });
+
+      renderPanes(validIds, effectiveCols);
+    }
+
+    function renderPanes(validIds, effectiveCols) {
+      els.grid.className = `panes-grid cols-${effectiveCols}`;
+
+      if (!validIds.length) {
+        els.grid.innerHTML = `
+          <div class="empty-viewer">
+            <div style="font-size:15px;font-weight:700;color:var(--text);">Нет открытых листов</div>
+            <div>Выберите лист в списке «+ Добавить лист…» сверху или откройте его из GMentor Hub.</div>
+          </div>
+        `;
+        return;
+      }
+
+      const idsToShow = effectiveCols === 1 ? [activeSingleId || validIds[0]] : validIds.slice(0, effectiveCols);
+
+      // Preserve existing iframes when possible so GMentor doesn't reload unnecessarily
+      const existingById = new Map();
+      els.grid.querySelectorAll(".pane-card[data-pane-id]").forEach((card) => {
+        existingById.set(card.getAttribute("data-pane-id"), card);
+      });
+
+      const fragment = document.createDocumentFragment();
+      for (const id of idsToShow) {
+        const sh = getSheetById(store, id);
+        if (!sh) continue;
+        let card = existingById.get(id);
+        if (!card) {
+          card = document.createElement("div");
+          card.className = "pane-card";
+          card.setAttribute("data-pane-id", id);
+          card.innerHTML = `
+            <div class="pane-head">
+              <div class="pane-title" title="${escapeHtml(sh.name)}">${escapeHtml(sh.name)}</div>
+              <div class="pane-tools">
+                <button type="button" class="ghost sm btn-reload" title="Обновить лист">↻</button>
+                <a href="${escapeHtml(sh.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">
+                  <button type="button" class="ghost sm" title="Открыть в новой вкладке браузера">↗</button>
+                </a>
+                <button type="button" class="ghost sm btn-close-pane" title="Закрыть панель">✕</button>
+              </div>
+            </div>
+            <iframe class="pane-frame" src="${escapeHtml(sh.url)}" allow="clipboard-read; clipboard-write"></iframe>
+          `;
+          card.querySelector(".btn-reload").addEventListener("click", () => {
+            const ifr = card.querySelector("iframe");
+            ifr.src = ifr.src;
+          });
+          card.querySelector(".btn-close-pane").addEventListener("click", () => {
+            removePane(id);
+          });
+        }
+        fragment.appendChild(card);
+      }
+
+      els.grid.innerHTML = "";
+      els.grid.appendChild(fragment);
+    }
+
+    function removePane(sheetId) {
+      const nextIds = state.sheetIds.filter((id) => id !== sheetId);
+      const nextCols = nextIds.length <= 1 ? 1 : Math.min(state.columns, nextIds.length);
+      state = setViewerState({ sheetIds: nextIds, columns: nextCols });
+      if (activeSingleId === sheetId) {
+        activeSingleId = nextIds[0] || null;
+      }
+      renderAll();
+    }
+
+    OBR.onReady(async () => {
+      const [loadedStore, role] = await Promise.all([
+        loadStore(),
+        OBR.player.getRole(),
+      ]);
+      store = loadedStore;
+      isGM = role === "GM";
+      renderAddSelect();
+      renderAll();
+
+      els.closeBtn.addEventListener("click", () => OBR.modal.close(VIEWER_MODAL_ID));
+
+      els.layoutBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const cols = Number(btn.getAttribute("data-cols")) || 1;
+          state = setViewerState({ sheetIds: state.sheetIds, columns: cols });
+          renderAll();
+        });
+      });
+
+      els.addSelect.addEventListener("change", () => {
+        const picked = els.addSelect.value;
+        els.addSelect.value = "";
+        if (!picked) return;
+        const nextIds = [...new Set([...state.sheetIds, picked])].slice(0, 3);
+        const nextCols = nextIds.length >= 3 ? 3 : nextIds.length === 2 ? 2 : 1;
+        state = setViewerState({ sheetIds: nextIds, columns: nextCols });
+        activeSingleId = picked;
+        renderAll();
+      });
+
+      OBR.room.onMetadataChange(async () => {
+        store = await loadStore();
+        renderAddSelect();
+        renderAll();
+      });
+
+      try {
+        const bc = new BroadcastChannel(LOCAL_CHANNEL_NAME);
+        bc.onmessage = (ev) => {
+          if (ev.data?.type === "state-updated" && ev.data.state) {
+            state = ev.data.state;
+            renderAll();
+          }
+        };
+      } catch {
+        // Fallback via storage event
+      }
+
+      window.addEventListener("storage", () => {
+        state = getViewerState();
+        renderAll();
+      });
+    });
+  </script>
+</body>
+</html>

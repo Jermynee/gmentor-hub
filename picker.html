@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Привязать лист — GMentor Hub</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    .token-preview {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .token-thumb {
+      width: 40px;
+      height: 40px;
+      border-radius: 8px;
+      object-fit: cover;
+      background: #14161d;
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .token-meta {
+      min-width: 0;
+      flex: 1;
+    }
+    .token-name {
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .token-status {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .picker-options {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: rgba(124, 92, 255, 0.06);
+      flex-shrink: 0;
+    }
+    .pick-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      cursor: pointer;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .pick-item:hover {
+      background: var(--bg-hover);
+      border-color: var(--accent);
+    }
+    .pick-item.active {
+      border-color: var(--success);
+      background: rgba(34, 197, 94, 0.12);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <div class="topbar">
+      <div class="brand">Привязка листа GMentor</div>
+      <button id="btn-close" class="ghost sm" title="Закрыть">✕</button>
+    </div>
+
+    <div id="token-preview" class="token-preview"></div>
+
+    <div class="picker-options">
+      <label class="check-line">
+        <input id="chk-remember-art" type="checkbox" checked />
+        <span>Запомнить для этой картинки токена на всех сценах</span>
+      </label>
+      <label class="check-line">
+        <input id="chk-open-after" type="checkbox" />
+        <span>Сразу открыть лист после привязки</span>
+      </label>
+    </div>
+
+    <div class="search-row">
+      <input id="search-input" type="search" placeholder="Поиск листа по названию или папке..." />
+      <button id="btn-quick-add" class="sm" title="Добавить новую ссылку в библиотеку">+ Новый</button>
+    </div>
+
+    <div class="scroll-body">
+      <form id="quick-add-form" class="form-panel hidden">
+        <div style="font-weight:700;">Быстро добавить лист в библиотеку</div>
+        <label>
+          Название листа
+          <input id="qa-name" type="text" placeholder="Например: Герой, Стражник, Волк" required />
+        </label>
+        <label>
+          Ссылка на GMentor
+          <input id="qa-url" type="url" placeholder="https://gmentor.ru/..." required />
+        </label>
+        <label>
+          Папка
+          <select id="qa-folder"></select>
+        </label>
+        <div class="row-actions">
+          <button type="button" id="qa-cancel" class="sm">Отмена</button>
+          <button type="submit" class="primary sm">Добавить и привязать</button>
+        </div>
+      </form>
+
+      <div id="folder-list"></div>
+    </div>
+
+    <div class="footer-bar">
+      <button id="btn-unbind-token" class="danger sm">Отвязать от токена</button>
+      <button id="btn-unbind-art" class="sm">Сбросить привязку по арту</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import {
+      OBR,
+      ITEM_KEY,
+      PICKER_MODAL_ID,
+      uid,
+      loadStore,
+      saveStore,
+      normalizeUrl,
+      isValidHttpUrl,
+      resolveSheetForItem,
+      openSheetsInViewer,
+      escapeHtml,
+    } from "./common.js";
+
+    const params = new URLSearchParams(window.location.search);
+    const targetIds = (params.get("items") || "").split(",").filter(Boolean);
+
+    let store = null;
+    let items = [];
+
+    const els = {
+      preview: document.getElementById("token-preview"),
+      search: document.getElementById("search-input"),
+      list: document.getElementById("folder-list"),
+      chkArt: document.getElementById("chk-remember-art"),
+      chkOpen: document.getElementById("chk-open-after"),
+      quickBtn: document.getElementById("btn-quick-add"),
+      quickForm: document.getElementById("quick-add-form"),
+      qaName: document.getElementById("qa-name"),
+      qaUrl: document.getElementById("qa-url"),
+      qaFolder: document.getElementById("qa-folder"),
+      qaCancel: document.getElementById("qa-cancel"),
+      unbindToken: document.getElementById("btn-unbind-token"),
+      unbindArt: document.getElementById("btn-unbind-art"),
+      closeBtn: document.getElementById("btn-close"),
+    };
+
+    function renderPreview() {
+      if (!items.length) {
+        els.preview.innerHTML = `<div class="token-meta"><div class="token-name">Токен не выбран</div></div>`;
+        return;
+      }
+      const first = items[0];
+      const title = items.length > 1
+        ? `Выбрано токенов: ${items.length}`
+        : (first.text?.plainText?.trim() || first.name || "Безымянный токен");
+
+      const resolved = resolveSheetForItem(first, store);
+      const statusHtml = resolved
+        ? (resolved.source === "token"
+            ? `<span class="badge ok">Закреплён за токеном</span> ${escapeHtml(resolved.sheet.name)}`
+            : `<span class="badge">Подхвачен по арту</span> ${escapeHtml(resolved.sheet.name)}`)
+        : `Лист пока не привязан`;
+
+      const imgHtml = first.image?.url
+        ? `<img class="token-thumb" src="${escapeHtml(first.image.url)}" alt="" />`
+        : `<div class="token-thumb"></div>`;
+
+      els.preview.innerHTML = `
+        ${imgHtml}
+        <div class="token-meta">
+          <div class="token-name">${escapeHtml(title)}</div>
+          <div class="token-status">${statusHtml}</div>
+        </div>
+      `;
+    }
+
+    function renderFolderSelect() {
+      els.qaFolder.innerHTML = (store.folders || [])
+        .map((f) => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.name)}${f.gmOnly ? " (Мастер)" : ""}</option>`)
+        .join("");
+    }
+
+    function renderFolders() {
+      const q = (els.search.value || "").trim().toLowerCase();
+      const firstResolved = items.length ? resolveSheetForItem(items[0], store) : null;
+      const activeSheetId = firstResolved?.sheet?.id || "";
+
+      if (!store.sheets.length) {
+        els.list.innerHTML = `
+          <div class="empty-state">
+            В библиотеке пока нет листов.<br />
+            Нажмите <b>«+ Новый»</b> сверху или добавьте листы в основном окне GMentor Hub.
+          </div>
+        `;
+        return;
+      }
+
+      let html = "";
+      for (const folder of store.folders) {
+        const folderSheets = store.sheets.filter((s) => {
+          if (s.folderId !== folder.id) return false;
+          if (!q) return true;
+          return (
+            s.name.toLowerCase().includes(q) ||
+            (s.note || "").toLowerCase().includes(q) ||
+            folder.name.toLowerCase().includes(q)
+          );
+        });
+        if (!folderSheets.length) continue;
+
+        html += `
+          <div class="folder-box">
+            <div class="folder-head" style="cursor:default;">
+              <div class="folder-title">
+                <span>📁</span>
+                <span class="folder-name">${escapeHtml(folder.name)}</span>
+                ${folder.gmOnly ? `<span class="badge gm">Мастер</span>` : ""}
+              </div>
+              <span class="folder-count">${folderSheets.length}</span>
+            </div>
+            <div class="folder-items">
+              ${folderSheets.map((sh) => `
+                <div class="pick-item ${sh.id === activeSheetId ? "active" : ""}" data-sheet-id="${escapeHtml(sh.id)}">
+                  <div style="min-width:0;">
+                    <div class="sheet-name">${escapeHtml(sh.name)}</div>
+                    ${sh.note ? `<div class="sheet-note">${escapeHtml(sh.note)}</div>` : ""}
+                  </div>
+                  <button type="button" class="primary sm">Выбрать</button>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        `;
+      }
+
+      els.list.innerHTML = html || `<div class="empty-state">По запросу ничего не найдено.</div>`;
+
+      els.list.querySelectorAll(".pick-item").forEach((node) => {
+        node.addEventListener("click", () => {
+          const sheetId = node.getAttribute("data-sheet-id");
+          if (sheetId) bindSheet(sheetId);
+        });
+      });
+    }
+
+    async function bindSheet(sheetId) {
+      if (!targetIds.length) return;
+      const rememberArt = els.chkArt.checked;
+      const openAfter = els.chkOpen.checked;
+
+      await OBR.scene.items.updateItems(targetIds, (draftItems) => {
+        for (const it of draftItems) {
+          it.metadata[ITEM_KEY] = { sheetId };
+        }
+      });
+
+      if (rememberArt) {
+        let changed = false;
+        for (const it of items) {
+          if (it.image?.url) {
+            store.imageDefaults[it.image.url] = sheetId;
+            changed = true;
+          }
+        }
+        if (changed) {
+          await saveStore(store);
+        }
+      }
+
+      const sh = store.sheets.find((s) => s.id === sheetId);
+      await OBR.notification.show(
+        `Лист «${sh?.name || "GMentor"}» привязан${rememberArt ? " (+ запомнен для арта на всех сценах)" : ""}.`,
+        "SUCCESS"
+      );
+
+      await OBR.modal.close(PICKER_MODAL_ID);
+      if (openAfter) {
+        await openSheetsInViewer([sheetId], { addToExisting: false });
+      }
+    }
+
+    OBR.onReady(async () => {
+      store = await loadStore();
+      items = targetIds.length ? await OBR.scene.items.getItems(targetIds) : [];
+      renderPreview();
+      renderFolderSelect();
+      renderFolders();
+
+      els.search.addEventListener("input", renderFolders);
+      els.closeBtn.addEventListener("click", () => OBR.modal.close(PICKER_MODAL_ID));
+
+      els.quickBtn.addEventListener("click", () => {
+        els.quickForm.classList.toggle("hidden");
+        if (!els.quickForm.classList.contains("hidden")) {
+          if (items.length === 1 && !els.qaName.value) {
+            els.qaName.value = items[0].text?.plainText?.trim() || items[0].name || "";
+          }
+          els.qaName.focus();
+        }
+      });
+
+      els.qaCancel.addEventListener("click", () => {
+        els.quickForm.classList.add("hidden");
+      });
+
+      els.quickForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const name = els.qaName.value.trim();
+        const url = normalizeUrl(els.qaUrl.value);
+        const folderId = els.qaFolder.value || store.folders[0]?.id;
+        if (!name || !isValidHttpUrl(url)) {
+          await OBR.notification.show("Введите корректное название и ссылку https://...", "WARNING");
+          return;
+        }
+        const newSheet = { id: uid("sh"), name, url, folderId, note: "" };
+        store.sheets.push(newSheet);
+        await saveStore(store);
+        await bindSheet(newSheet.id);
+      });
+
+      els.unbindToken.addEventListener("click", async () => {
+        if (!targetIds.length) return;
+        await OBR.scene.items.updateItems(targetIds, (draftItems) => {
+          for (const it of draftItems) {
+            delete it.metadata[ITEM_KEY];
+          }
+        });
+        await OBR.notification.show("Привязка снята с выбранных токенов.", "INFO");
+        await OBR.modal.close(PICKER_MODAL_ID);
+      });
+
+      els.unbindArt.addEventListener("click", async () => {
+        let removed = 0;
+        for (const it of items) {
+          if (it.image?.url && store.imageDefaults[it.image.url]) {
+            delete store.imageDefaults[it.image.url];
+            removed += 1;
+          }
+        }
+        if (removed > 0) {
+          await saveStore(store);
+          await OBR.notification.show("Авто-привязка по картинке токена сброшена.", "INFO");
+        } else {
+          await OBR.notification.show("Для этой картинки авто-привязка не задана.", "INFO");
+        }
+        items = targetIds.length ? await OBR.scene.items.getItems(targetIds) : [];
+        renderPreview();
+        renderFolders();
+      });
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>GMentor Hub — Background</title>
+</head>
+<body>
+  <script type="module">
+    import {
+      OBR,
+      PLUGIN_ID,
+      relPath,
+      loadStore,
+      canUserSeeSheet,
+      resolveSheetForItem,
+      openSheetsInViewer,
+      openPickerForItems,
+    } from "./common.js";
+
+    const TOKEN_LAYER_FILTER = {
+      every: [
+        { key: "layer", value: "CHARACTER", coordinator: "||" },
+        { key: "layer", value: "MOUNT", coordinator: "||" },
+        { key: "layer", value: "PROP" },
+      ],
+    };
+
+    OBR.onReady(async () => {
+      await OBR.contextMenu.create({
+        id: `${PLUGIN_ID}/ctx-open`,
+        icons: [
+          {
+            icon: relPath("icon.svg"),
+            label: "Открыть лист GMentor",
+            filter: TOKEN_LAYER_FILTER,
+          },
+        ],
+        async onClick(context) {
+          const items = context.items || [];
+          if (!items.length) return;
+
+          const [store, role] = await Promise.all([
+            loadStore(),
+            OBR.player.getRole(),
+          ]);
+          const isGM = role === "GM";
+
+          const resolvedIds = [];
+          let hiddenByGmCount = 0;
+
+          for (const item of items) {
+            const res = resolveSheetForItem(item, store);
+            if (!res) continue;
+            if (!canUserSeeSheet(res.sheet, store, isGM)) {
+              hiddenByGmCount += 1;
+              continue;
+            }
+            if (!resolvedIds.includes(res.sheet.id)) {
+              resolvedIds.push(res.sheet.id);
+            }
+          }
+
+          if (resolvedIds.length > 0) {
+            await openSheetsInViewer(resolvedIds.slice(0, 3), { addToExisting: false });
+            return;
+          }
+
+          if (hiddenByGmCount > 0) {
+            await OBR.notification.show("Этот лист скрыт мастером.", "WARNING");
+            return;
+          }
+
+          if (isGM) {
+            await openPickerForItems(items.map((it) => it.id));
+          } else {
+            await OBR.notification.show("К этому токену ещё не привязан лист GMentor.", "INFO");
+          }
+        },
+      });
+
+      await OBR.contextMenu.create({
+        id: `${PLUGIN_ID}/ctx-bind`,
+        icons: [
+          {
+            icon: relPath("icon-link.svg"),
+            label: "Привязать лист из папок",
+            filter: {
+              ...TOKEN_LAYER_FILTER,
+              roles: ["GM"],
+            },
+          },
+        ],
+        async onClick(context) {
+          const items = context.items || [];
+          if (!items.length) return;
+          await openPickerForItems(items.map((it) => it.id));
+        },
+      });
+    });
+  </script>
+</body>
+</html>
